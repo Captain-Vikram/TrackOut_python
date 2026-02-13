@@ -28,6 +28,7 @@ def _collect_datas():
     add_if_exists("trackout/icon.png", "trackout")
     add_if_exists("trackout/icon.jpg", "trackout")
     add_if_exists("README.md", ".")
+    add_if_exists("requirements.txt", ".")
 
     return datas
 
@@ -83,6 +84,11 @@ def build():
         print("   ⚠️ No local ffmpeg.exe found in project; embedding skipped")
 
     hidden_imports = [
+        "pip",
+        "ensurepip",
+        "distutils",
+        "setuptools",
+        "pkg_resources",
         "yt_dlp",
         "yt_dlp.extractor",
         "yt_dlp.downloader",
@@ -138,7 +144,7 @@ def build():
         "--onefile",
         "--noconsole",
         "--name",
-        "TrackOut_GUI",
+        "TrackOut",
         "--collect-all",
         "trackout",
     ]

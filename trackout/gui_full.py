@@ -43,6 +43,12 @@ from PyQt5.QtGui import (
     QRadialGradient, QPen, QPolygonF, QConicalGradient
 )
 
+# Local runtime updater for vendor packages
+try:
+    from . import update_manager
+except Exception:
+    update_manager = None
+
 # Embeddable search panel from the smaller search UI
 # Prefer the local `trackout.idea_gui` implementation so the app
 # uses only the modules from the `trackout` package (no `search_yt`).
@@ -1107,6 +1113,20 @@ class YouTubeMusicExtractorGUI(QMainWindow):
         
         # Settings
         self.settings = QSettings("YouTubeMusicExtractor", "Settings")
+        # Ensure runtime-updated vendor packages are preferred
+        try:
+            if update_manager is not None:
+                update_manager.prepend_vendor_path()
+        except Exception as e:
+            print(f"Update manager preload failed: {e}")
+
+        # Optionally start a background upgrade of bundled libs (non-blocking)
+        try:
+            auto_update = self.settings.value("auto_update_libs", True, type=bool)
+            if update_manager is not None and auto_update:
+                update_manager.background_update()
+        except Exception as e:
+            print(f"Failed to start background updater: {e}")
         
         # Worker thread
         self.download_worker = None
