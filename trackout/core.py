@@ -103,7 +103,7 @@ def process_cover_art(img_path, jpg_path):
     except Exception:
         return img_path
 
-def process_single_track(entry, album_folder, cover_art_path, album_title, track_num=None, total_tracks=None):
+def process_single_track(entry, album_folder, cover_art_path, album_title, track_num=None, total_tracks=None, target_format='m4a'):
     """Process a single track from an album or a standalone song"""
     try:
         title = sanitize_filename(entry.get("title", "Unknown"))
@@ -111,10 +111,12 @@ def process_single_track(entry, album_folder, cover_art_path, album_title, track
         artist = entry.get("artist") or entry.get("uploader", "Unknown Artist")
         genre = entry.get("genre") or "YouTube Music"
         
+        target_ext = f".{target_format}" if not target_format.startswith('.') else target_format
+        
         track_info = f"Track {track_num}/{total_tracks}: {title}" if track_num else title
         print(f"Starting {track_info}")
         
-        possible_extensions = ['m4a', 'webm', 'mp4', 'opus', 'aac', 'mp3']
+        possible_extensions = ['m4a', 'webm', 'mp4', 'opus', 'aac', 'mp3', 'flac', 'wav']
         original_filename = None
         search_locations = ['.']
         if album_folder:
@@ -158,27 +160,27 @@ def process_single_track(entry, album_folder, cover_art_path, album_title, track
         
         original_base = os.path.splitext(os.path.basename(original_filename))[0]
         if album_folder:
-            output_filename = os.path.join(album_folder, f"{original_base}.m4a")
+            output_filename = os.path.join(album_folder, f"{original_base}{target_ext}")
         else:
-            output_filename = f"{original_base}.m4a"
+            output_filename = f"{original_base}{target_ext}"
 
-        # Detect existing .m4a files created by yt-dlp postprocessing and prefer them
+        # Detect existing files created by yt-dlp postprocessing and prefer them
         candidates = []
         try:
             if album_folder and os.path.exists(album_folder):
                 for f in os.listdir(album_folder):
-                    if f.lower().endswith('.m4a') and (f.startswith(original_base) or original_base.startswith(os.path.splitext(f)[0])):
+                    if f.lower().endswith(target_ext) and (f.startswith(original_base) or original_base.startswith(os.path.splitext(f)[0])):
                         candidates.append(os.path.join(album_folder, f))
             orig_dir = os.path.dirname(original_filename) or '.'
             if os.path.exists(orig_dir):
                 for f in os.listdir(orig_dir):
-                    if f.lower().endswith('.m4a') and (f.startswith(original_base) or original_base.startswith(os.path.splitext(f)[0])):
+                    if f.lower().endswith(target_ext) and (f.startswith(original_base) or original_base.startswith(os.path.splitext(f)[0])):
                         candidates.append(os.path.join(orig_dir, f))
 
             if candidates:
                 candidates = sorted(candidates, key=lambda p: os.path.getsize(p) if os.path.exists(p) else 0, reverse=True)
                 output_filename = candidates[0]
-                print(f"Found existing m4a, skipping conversion: {output_filename}")
+                print(f"Found existing {target_format}, skipping conversion: {output_filename}")
         except Exception:
             # ignore candidate scanning errors and continue to conversion/fallback
             pass
@@ -194,7 +196,21 @@ def process_single_track(entry, album_folder, cover_art_path, album_title, track
             ff = _find_ffmpeg()
             if not ff:
                 raise RuntimeError('ffmpeg not found')
-            cmd = [ff, '-y', '-i', input_path, '-c:a', 'aac', '-b:a', bitrate, output_path]
+            
+            ext = os.path.splitext(output_path)[1].lower()
+            codec = 'aac'
+            if ext == '.mp3': codec = 'libmp3lame'
+            elif ext == '.flac': codec = 'flac'
+            elif ext == '.opus': codec = 'libopus'
+            elif ext == '.wav': codec = 'pcm_s16le'
+
+            cmd = [ff, '-y', '-i', input_path, '-c:a', codec, '-b:a', bitrate]
+            # remove -b:a for lossless
+            if codec in ['flac', 'pcm_s16le']:
+                cmd = [ff, '-y', '-i', input_path, '-c:a', codec]
+            
+            cmd.append(output_path)
+
             creationflags = 0
             if os.name == 'nt' and hasattr(subprocess, 'HIGH_PRIORITY_CLASS'):
                 creationflags = subprocess.HIGH_PRIORITY_CLASS
@@ -209,7 +225,7 @@ def process_single_track(entry, album_folder, cover_art_path, album_title, track
             return True
 
         try:
-            if original_filename.lower().endswith('.m4a'):
+            if original_filename.lower().endswith(target_ext):
                 output_filename = original_filename
             else:
                 # Try ffmpeg first
@@ -401,6 +417,8 @@ def check_available_formats(url):
     ydl_opts = {
         'quiet': True,
         'no_warnings': True,
+        'nocheckcertificate': True,
+        'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:

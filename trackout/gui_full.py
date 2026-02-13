@@ -196,11 +196,12 @@ class DownloadWorker(QThread):
     speed_updated = pyqtSignal(str)  # download speed
     eta_updated = pyqtSignal(str)  # estimated time remaining
     
-    def __init__(self, url, output_dir, quality_format, parallel_downloads=8, cleanup_enabled=True, performance_mode="auto"):
+    def __init__(self, url, output_dir, quality_format, parallel_downloads=8, cleanup_enabled=True, performance_mode="auto", target_format='m4a'):
         super().__init__()
         self.url = url
         self.output_dir = output_dir
         self.quality_format = quality_format
+        self.target_format = target_format
         self.requested_parallel_downloads = max(1, parallel_downloads)
         self.is_cancelled = False
         self.start_time = time.time()
@@ -383,26 +384,44 @@ class DownloadWorker(QThread):
                 'keepvideo': False,
                 # Performance optimizations for GUI
                 'concurrent_fragment_downloads': self.fragment_concurrency,
-                'fragment_retries': 3,  # Retry failed fragments
-                'retries': 3,  # Retry failed downloads
+                'fragment_retries': 10,  # Retry failed fragments
+                'retries': 10,  # Retry failed downloads
+                'file_access_retries': 3,
                 'socket_timeout': 30,  # Socket timeout in seconds
-                'http_chunk_size': 10485760,  # 10MB chunks for faster download
                 # Network optimizations
                 'prefer_insecure': False,  # Use HTTPS when possible
                 'geo_bypass': True,  # Bypass geographic restrictions
                 'geo_bypass_country': None,  # Let yt-dlp choose best bypass
                 # Progress hook for real-time updates
                 'progress_hooks': [self._download_progress_hook],
+                # Anti-bot / 403 fixes
+                'nocheckcertificate': True,
+                'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+                'extractor_args': {'youtube': {'player_client': ['android', 'ios', 'web']}},
             }
+
+            # Check for cookies.txt in current or execution dir to fix 403s
+            possible_cookies = [
+                os.path.join(os.getcwd(), 'cookies.txt'),
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cookies.txt'),
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cookies.txt')
+            ]
+            for cp in possible_cookies:
+                if os.path.exists(cp):
+                    ydl_opts['cookiefile'] = cp
+                    self.log_updated.emit(f"🍪 Using cookies: {os.path.basename(cp)}", "info")
+                    break
             
             # Only add ffmpeg postprocessor if ffmpeg is available
             if ffmpeg_available:
                 ydl_opts['postprocessors'] = [{
                     'key': 'FFmpegExtractAudio',
-                    'preferredcodec': 'm4a',
-                    'preferredquality': '256',
+                    'preferredcodec': self.target_format,
                 }]
-                self.log_updated.emit("✅ FFmpeg found - will convert to M4A", "info")
+                if self.target_format in ['mp3', 'm4a', 'opus'] and self.target_format != 'wav' and self.target_format != 'flac':
+                     ydl_opts['postprocessors'][0]['preferredquality'] = '0'
+
+                self.log_updated.emit(f"✅ FFmpeg found - will convert to {self.target_format.upper()}", "info")
             else:
                 self.log_updated.emit("⚠️ FFmpeg not found - downloading best audio format directly", "warning")
             
@@ -756,7 +775,7 @@ class DownloadWorker(QThread):
         attempts = 0
         last_error = None
         while attempts <= self.max_track_retries and not self.is_cancelled:
-            success = process_single_track(entry, album_folder, cover_art_path, album_title, track_num, total_tracks)
+            success = process_single_track(entry, album_folder, cover_art_path, album_title, track_num, total_tracks, target_format=self.target_format)
             if success:
                 return True
             attempts += 1
@@ -773,7 +792,7 @@ class DownloadWorker(QThread):
         try:
             self.status_updated.emit("🎵 Processing single track...")
             
-            success = process_single_track(result, album_folder, cover_art_path, album_title)
+            success = process_single_track(result, album_folder, cover_art_path, album_title, target_format=self.target_format)
             if success:
                 self.track_processed.emit(result.get('title', 'Unknown'), 1, 1)
                 self.log_updated.emit("✅ Single track processed successfully", "success")
@@ -2138,6 +2157,25 @@ class YouTubeMusicExtractorGUI(QMainWindow):
         parallel_layout.addWidget(self.parallel_spin)
         quality_layout.addLayout(parallel_layout)
         
+        # Format selection (File Type)
+        file_format_layout = QHBoxLayout()
+        format_label = QLabel("File Format:")
+        format_label.setAlignment(Qt.AlignCenter)
+        file_format_layout.addWidget(format_label)
+        
+        self.format_combo = QComboBox()
+        self.format_combo.addItems([
+            "M4A (Default - Best Metadata)",
+            "MP3 (Universal Compatible)",
+            "FLAC (Lossless Audio)",
+            "OPUS (High Efficiency)",
+            "WAV (Uncompressed)"
+        ])
+        self.format_combo.setCurrentIndex(0)
+        self.format_combo.setMaximumWidth(200)
+        file_format_layout.addWidget(self.format_combo)
+        quality_layout.addLayout(file_format_layout)
+        
         layout.addWidget(quality_group)
         
         # Output Settings
@@ -2588,7 +2626,11 @@ class YouTubeMusicExtractorGUI(QMainWindow):
             3: "bestaudio/best"
         }
         quality_format = quality_map.get(self.quality_combo.currentIndex(), quality_map[1])
-        
+
+        # Get file format
+        format_map = {0: 'm4a', 1: 'mp3', 2: 'flac', 3: 'opus', 4: 'wav'}
+        target_format = format_map.get(self.format_combo.currentIndex(), 'm4a')
+
         # Update UI for download state
         self.download_button.setEnabled(False)
         self.download_button.setVisible(False)
@@ -2596,7 +2638,7 @@ class YouTubeMusicExtractorGUI(QMainWindow):
         self.cancel_button.setVisible(True)
         
         self.progress_bar.setValue(0)
-        self.status_label.setText("🚀 Starting download...")
+        self.status_label.setText(f"🚀 Starting download ({target_format.upper()})...")
         
         # Start worker thread
         cleanup_enabled = self.cleanup_checkbox.isChecked() if hasattr(self, 'cleanup_checkbox') else True
@@ -2606,7 +2648,8 @@ class YouTubeMusicExtractorGUI(QMainWindow):
             quality_format,
             self.parallel_spin.value(),
             cleanup_enabled,
-            performance_mode="auto"
+            performance_mode="auto",
+            target_format=target_format
         )
           # Connect signals
         self.download_worker.progress_updated.connect(self.update_progress)
