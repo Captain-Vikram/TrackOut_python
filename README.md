@@ -7,9 +7,10 @@ A Python tool to download music from YouTube/YouTube Music with proper metadata 
 - 🎵 Download music from YouTube or YouTube Music URLs
 - 📀 Support for both single tracks and full albums/playlists
 - 🚀 **Parallel processing** for faster album downloads
-- 🎧 Convert to high-quality M4A format with 256k bitrate
+- 🎧 Convert to various formats (M4A, MP3, FLAC, WAV, OPUS) with high-quality conversion
 - 🏷️ Extract and embed metadata (title, artist, album, genre, track numbers)
 - 🖼️ Process album artwork to perfect 1:1 aspect ratio (500x500px)
+- 🛡️ Robust filename sanitization for cross-platform compatibility
 - 📁 Organized folder structure for albums and single tracks
 - 🧹 Automatic cleanup of temporary files
 - 🎮 Optimize for VLC and other media players
@@ -183,7 +184,17 @@ Please read [CONTRIBUTING.md](CONTRIBUTING.md) for details on our code of conduc
 
 ## Changelog
 
-### v1.0.3 (Latest)
+### v1.0.4 (Latest)
+
+#### ✨ New Features
+
+- **Multi-Format Support**: Now supports converting to M4A, MP3, FLAC, WAV, and OPUS formats (default: M4A)
+- **Auto Mode**: Simplified pipeline that automatically handles single tracks or playlists based on URL
+- **Fuzzy Matching**: Intelligent matching algorithm to locate downloaded files even when filenames differ slightly from metadata
+- **Robust Sanitization**: improved filename cleaning using NFKC normalization for better cross-platform compatibility
+- **Dependency Updates**: Updated core libraries for better stability and performance
+
+### v1.0.3
 
 #### ✨ Major Enhancements
 
